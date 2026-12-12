@@ -65,7 +65,7 @@ opentelemetry-otlp = { version = "0.33.1", features = ["grpc-tonic", "gzip-tonic
 opentelemetry_sdk = { version = "0.33.1", features = ["rt-tokio"], optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 serde = { version = "1", features = ["derive"] }
-serde-saphyr = { version = "2", default-features = false, features = ["deserialize"] }
+serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
 sha2 = "0.11.1"
 socket2 = "0.6"
 tokio = { version = "1", features = ["full"] }
