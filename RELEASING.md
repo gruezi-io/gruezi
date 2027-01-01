@@ -13,42 +13,57 @@ that GitHub recognizes. The `origin` fetch and push URLs must identify that same
 GitHub.com repository.
 
 1. Commit your changes on `sandbox`, including release notes under
-   `## Unreleased` in `CHANGELOG.md`. From the clean branch, choose a bump
-   and push the signed candidate when it succeeds.
+   `## Unreleased` in `CHANGELOG.md`. Run the bump from the clean branch.
 
    ```sh
    git switch sandbox
    # Substitute bump-minor or bump-major for a minor or major release.
-   just bump && candidate=$(git rev-parse HEAD) && git push origin "$candidate:refs/heads/sandbox"
+   just bump
    ```
 
    The bump runs `just test`, then prepares the new version in a temporary
    Git worktree. It checks the version against the latest stable tag, runs
    `cargo update`, and changes `## Unreleased` to `## [X.Y.Z] - YYYY-MM-DD`
    using the UTC date. When there are no pending notes, it adds a dependency
-   update entry. After a second `just test` passes, the recipe creates a signed
-   local commit containing `Cargo.toml`, `Cargo.lock`, and `CHANGELOG.md` and
-   fast-forwards `sandbox` to it. A failed candidate leaves your checkout intact.
+   update entry. After a second `just test` passes, the recipe applies the tested
+   version changes to the `sandbox` checkout for review. A failed candidate
+   leaves your checkout intact.
 
-2. Wait for Test & Build's **CI OK** on that `sandbox` SHA. CI builds and
-   smoke-tests the runtime image on both Linux architectures. Fast-forward
-   `develop` to the same SHA.
+2. Review the version changes, create a signed commit, and push it to `sandbox`.
 
    ```sh
-   git push origin "$candidate:refs/heads/develop"
+   git diff
+   version=$(just version) &&
+     git commit -S -m "Bump version to $version" -- Cargo.toml Cargo.lock CHANGELOG.md &&
+     candidate=$(git rev-parse HEAD) &&
+     git push origin "${candidate}:refs/heads/sandbox"
    ```
 
-   Use the same full SHA if you resume in another shell. The regular push
-   rejects a non-fast-forward update. A rebase or squash creates a new SHA
-   that needs its own CI.
+3. Wait for Test & Build's **CI OK** on that `sandbox` SHA. CI builds and
+   smoke-tests the runtime image on both Linux architectures. Fast-forward
+   `develop` to the tested commit and push it.
 
-3. Wait for **CI OK** on the `develop` push. When you are ready to publish, run
+   ```sh
+   git switch develop &&
+     git pull --ff-only origin develop &&
+     git merge --ff-only "$candidate" &&
+     git push origin "${candidate}:refs/heads/develop"
+   ```
+
+   Use the same full SHA if you resume in another shell. The fast-forward merge
+   preserves the commit tested on `sandbox`.
+
+4. Wait for **CI OK** on the `develop` push. When you are ready to publish, run
    `just release`. It captures the remote `develop` SHA, checks the gate, and
    checks for a Release run for that SHA. It reuses a successful run,
    follows an active run, or retries the original run once. It dispatches
    a new run when there is no applicable run, draft, or version tag.
    Optional coverage can finish independently. After Release succeeds,
    the recipe checks the gate again and fast-forwards `main` to that SHA.
+
+   GitHub already has `release.yml` registered on `main`. The dispatch runs
+   the workflow at the selected `develop` ref.
+   [GitHub workflow dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 
 ![Release overview from a signed sandbox candidate to the tested SHA on main](.github/diagrams/releasing/overview.svg)
 
@@ -59,7 +74,7 @@ GitHub.com repository.
 
 ```mermaid
 flowchart TD
-    S["Prepare the candidate on sandbox<br/>Test, bump, date the changelog, and test again<br/>Push the signed commit and wait for CI OK"]
+    S["Prepare the candidate on sandbox<br/>Test, bump, date the changelog, and test again<br/>Sign the commit, push it, and wait for CI OK"]
     D["Qualify the same SHA on develop<br/>Fast-forward develop and wait for CI OK"]
     R["Publish with just release<br/>Build and verify the draft<br/>Publish the release, creating the tag at that SHA<br/>Publish or verify the crate and image"]
     M["Promote the released SHA to main<br/>Recheck develop CI and fast-forward main"]
@@ -183,9 +198,10 @@ flowchart TD
 
 1. Switch to `sandbox`, make the fix, run `just test`, and make a signed commit.
 2. Keep the existing bump if that version is still untagged and eligible. If
-   the version has a release tag, make the next bump the last commit on
-   `sandbox`. A newer tag or unresolved crates.io checksum conflict can also
-   require a different allowed version. Keep published tags in place.
+   the version has a release tag, run the next bump and sign the version
+   commit after the source fix. A newer tag or unresolved crates.io checksum
+   conflict can also require a different allowed version. Keep published tags
+   in place.
 3. Push `sandbox` and wait for **CI OK**. Fast-forward `develop` to that exact
    SHA and push it. Wait for `develop`'s own **CI OK**, then run `just release`
    when ready to publish.
@@ -217,12 +233,6 @@ image=ghcr.io/gruezi-io/gruezi
 gh attestation verify "oci://$image@sha256:<index-digest>" --repo "$repo" \
   --signer-workflow "$repo/.github/workflows/release.yml"
 ```
-
-## First release with this workflow
-
-The dispatch workflow must be available on the default branch. To roll out this
-flow, fast-forward `main` to the green `develop` commit that introduces it
-before preparing the first release candidate.
 
 ## Settings
 

@@ -1,4 +1,4 @@
-//! Exercise the signed bump through Just in disposable repositories.
+//! Exercise candidate preparation and the explicit signed commit in disposable repositories.
 
 #[path = "release_support/mod.rs"]
 mod release_support;
@@ -42,7 +42,7 @@ fn refs(fixture: &ReleaseFixture) -> Result<String> {
 }
 
 #[tokio::test]
-async fn bump_prepares_a_signed_commit_without_pushing() -> Result<()> {
+async fn bump_leaves_tested_files_ready_for_a_separate_commit() -> Result<()> {
     for (recipe, version) in [
         ("bump", "1.2.4"),
         ("bump-minor", "1.3.0"),
@@ -50,24 +50,49 @@ async fn bump_prepares_a_signed_commit_without_pushing() -> Result<()> {
     ] {
         let fixture = sandbox()?;
         let remote = refs(&fixture)?;
+        let head = fixture.git(&fixture.work, &["rev-parse", "HEAD"])?;
         let output = fixture.run("just", &[recipe], &[]).await?;
         assert!(output.status.success(), "{}", text(&output));
+        assert!(text(&output).contains(&format!("Prepared {version}")));
         assert_eq!(refs(&fixture)?, remote);
+        assert_eq!(fixture.git(&fixture.work, &["rev-parse", "HEAD"])?, head);
         assert_eq!(
-            fixture.git(&fixture.work, &["log", "-1", "--format=%G? %s"])?,
-            format!("G Bump version to {version}")
-        );
-        assert_eq!(
-            fixture.git(
-                &fixture.work,
-                &["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"]
-            )?,
+            fixture.git(&fixture.work, &["diff", "--name-only"])?,
             "CHANGELOG.md\nCargo.lock\nCargo.toml"
         );
+        assert_eq!(
+            fixture.git(&fixture.work, &["diff", "--cached", "--name-only"])?,
+            ""
+        );
+        for path in ["Cargo.toml", "Cargo.lock"] {
+            assert!(
+                fs::read_to_string(fixture.work.join(path))?
+                    .contains(&format!("version = \"{version}\""))
+            );
+        }
         let changelog = fs::read_to_string(fixture.work.join("CHANGELOG.md"))?;
         assert!(changelog.contains(&format!("## [{version}] - ")));
         assert!(changelog.contains("- Fixture changes."));
         assert!(!changelog.contains("## Unreleased"));
+        fixture.git(
+            &fixture.work,
+            &[
+                "commit",
+                "--quiet",
+                "-S",
+                "-m",
+                &format!("Bump version to {version}"),
+                "--",
+                "Cargo.toml",
+                "Cargo.lock",
+                "CHANGELOG.md",
+            ],
+        )?;
+        assert_eq!(
+            fixture.git(&fixture.work, &["log", "-1", "--format=%G? %s"])?,
+            format!("G Bump version to {version}")
+        );
+        assert_eq!(refs(&fixture)?, remote);
         assert_eq!(fixture.git(&fixture.work, &["status", "--porcelain"])?, "");
         assert_eq!(
             fixture

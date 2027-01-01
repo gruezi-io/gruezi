@@ -1,10 +1,10 @@
-# Bump the patch version and commit the tested candidate
+# Prepare and test a patch version bump
 bump: (_release-bump "patch")
 
-# Bump the minor version and commit the tested candidate
+# Prepare and test a minor version bump
 bump-minor: (_release-bump "minor")
 
-# Bump the major version and commit the tested candidate
+# Prepare and test a major version bump
 bump-major: (_release-bump "major")
 
 _release-bump kind:
@@ -44,9 +44,11 @@ _release-bump kind:
 
     scratch="$(mktemp -d)"
     repo_root="$scratch/candidate"
+    patch_file="$scratch/version.patch"
     cleanup() {
         cd "$checkout"
         if [[ -d "$repo_root" ]]; then git worktree remove --force "$repo_root"; fi
+        rm -f -- "$patch_file"
         rmdir "$scratch"
     }
     trap cleanup EXIT
@@ -122,9 +124,11 @@ _release-bump kind:
         fail "The candidate checks or metadata recipe changed the release version."
     status="$(git -C "$repo_root" status --porcelain --untracked-files=normal -- . "${exclusions[@]}")"
     [[ -z "$status" ]] || fail "The bump changed undeclared files. Inspect git status."
-    git --literal-pathspecs commit -S --only -m "Bump version to $version" -- "${version_files[@]}"
-    candidate="$(git rev-parse HEAD)"
+    # Transfer only the tested version files. The operator reviews and signs
+    # the bump on the original branch before pushing it to CI.
+    git -C "$repo_root" --literal-pathspecs diff --binary --no-ext-diff --no-textconv \
+        --no-color --src-prefix=a/ --dst-prefix=b/ HEAD -- "${version_files[@]}" > "$patch_file"
+    [[ -s "$patch_file" ]] || fail "The candidate produced no version changes."
     ensure_original_checkout
-    git -C "$checkout" merge --ff-only "$candidate"
-    printf 'Prepared %s at %s. Push the commit and wait for CI OK.\n' \
-        "$version" "$(git rev-parse HEAD)"
+    git -C "$checkout" apply --whitespace=nowarn "$patch_file"
+    printf 'Prepared %s on %s. Review, commit, and push the version changes.\n' "$version" "$branch"
