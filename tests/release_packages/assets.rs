@@ -252,18 +252,26 @@ fn check_adapter_bytes(root: &Path, deb: &str, rpm: &str) -> Result<()> {
     fs::create_dir_all(&deb_root)?;
     fs::create_dir_all(&rpm_root)?;
     let deb_root_str = deb_root.to_string_lossy().into_owned();
-    let rpm_root_str = rpm_root.to_string_lossy().into_owned();
     run("dpkg-deb", &["-x", deb, &deb_root_str], root)?;
+
+    // cpio stops at the archive trailer. Finish decoding the RPM before
+    // extraction so cpio cannot interrupt rpm2cpio while it writes padding.
+    let payload = scratch.join("payload.cpio");
+    let conversion = Command::new("rpm2cpio")
+        .arg(rpm)
+        .current_dir(root)
+        .stdout(fs::File::create(&payload)?)
+        .output()?;
+    ensure!(
+        conversion.status.success(),
+        "rpm2cpio {rpm} exited {}: {}",
+        conversion.status,
+        String::from_utf8_lossy(&conversion.stderr)
+    );
     run(
-        "bash",
-        &[
-            "-c",
-            "set -o pipefail; cd \"$2\" && rpm2cpio \"$1\" | cpio -idm --quiet",
-            "bash",
-            rpm,
-            &rpm_root_str,
-        ],
-        root,
+        "cpio",
+        &["-idm", "--quiet", "-F", &payload.to_string_lossy()],
+        &rpm_root,
     )?;
     let source = fs::read(root.join(ADAPTER_SOURCE))?;
     for extracted in [&deb_root, &rpm_root] {
