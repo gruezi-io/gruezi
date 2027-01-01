@@ -54,10 +54,10 @@ if [[ -f "$ctl/fail-$sub" ]]; then
 fi
 case "$sub" in
 set-version)
-    [[ "${2:-}" == --bump ]] || exit 2
+    [[ "${2:-}" == --manifest-path && "${4:-}" == --workspace && "${5:-}" == --bump ]] || exit 2
     current="$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)"
     IFS=. read -r major minor patch <<< "$current"
-    case "${3:-}" in
+    case "${6:-}" in
         patch) patch=$((patch + 1)) ;;
         minor) minor=$((minor + 1)); patch=0 ;;
         major) major=$((major + 1)); minor=0; patch=0 ;;
@@ -72,15 +72,20 @@ update)
     count="$(grep -c '^# refreshed' Cargo.lock || true)"
     printf '# refreshed %s\n' "$((count + 1))" >> Cargo.lock
     ;;
+metadata)
+    version="$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)"
+    jq -nc --arg root "$PWD" --arg version "$version" '
+        {workspace_root: $root, packages: [{manifest_path: ($root + "/Cargo.toml"), version: $version}]}'
+    ;;
 test)
-    if [[ -f "$ctl/verify-modify-unrelated" ]]; then echo verified >> README.md; fi
-    if [[ -f "$ctl/verify-stage-unrelated" ]]; then echo staged > staged.txt; git add staged.txt; fi
+    if ! git symbolic-ref --quiet HEAD >/dev/null; then
+        if [[ -f "$ctl/fail-candidate-test" ]]; then exit 1; fi
+        if [[ -f "$ctl/verify-modify-unrelated" ]]; then echo verified >> README.md; fi
+        if [[ -f "$ctl/verify-stage-unrelated" ]]; then echo staged > staged.txt; git add staged.txt; fi
+    fi
     ;;
 esac
 "#;
-
-/// Shared gh argument contract, also used by the scripted release fake.
-const FAKE_GH: &str = include_str!("gh_contract.sh");
 
 pub struct ReleaseFixture {
     root: PathBuf,
@@ -119,7 +124,6 @@ impl ReleaseFixture {
         }
         fixture.configure_signing()?;
         write_executable(&fixture.bin.join("cargo"), FAKE_CARGO)?;
-        write_executable(&fixture.bin.join("gh"), FAKE_GH)?;
         fixture.seed()?;
         Ok(fixture)
     }
@@ -165,9 +169,22 @@ impl ReleaseFixture {
         fs::write(self.work.join("Cargo.lock"), LOCKFILE)?;
         fs::write(self.work.join("README.md"), "fixture\n")?;
         // The real recipes under test, not a copy written for the fixture.
-        fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join(".justfile"),
-            self.work.join(".justfile"),
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for directory in [".justfiles", ".github/scripts"] {
+            fs::create_dir_all(self.work.join(directory))?;
+        }
+        for file in [
+            ".justfile",
+            ".justfiles/release.just",
+            ".github/scripts/changelog.sh",
+            ".github/scripts/ci-ok-status.sh",
+            ".github/scripts/crates-io-checksum.sh",
+        ] {
+            fs::copy(source.join(file), self.work.join(file))?;
+        }
+        fs::write(
+            self.work.join("CHANGELOG.md"),
+            "# Changelog\n\n## Unreleased\n\n- Fixture changes.\n\n## [1.2.3] - 2026-12-01\n\n- Fixture release.\n",
         )?;
         self.git(&self.work, &["add", "--all"])?;
         self.git(

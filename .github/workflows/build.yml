@@ -5,21 +5,25 @@ on:
   push:
     branches:
       - '*'
+  pull_request:
+    branches:
+      - sandbox
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test:
     uses: ./.github/workflows/test.yml
 
   coverage:
+    if: github.event_name != 'pull_request'
     uses: ./.github/workflows/coverage.yml
     secrets: inherit
 
   # Native Linux builds, one per supported architecture, using the same actions the
-  # release uses: they build and run the binary, then build and check the packages.
+  # release uses. Exercise the runtime image on both architectures before qualifying a release.
   build:
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
@@ -31,9 +35,11 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
+            arch: amd64
             target: x86_64-unknown-linux-musl
 
           - os: ubuntu-24.04-arm
+            arch: arm64
             target: aarch64-unknown-linux-musl
 
     steps:
@@ -43,6 +49,7 @@ jobs:
           persist-credentials: false
 
       - name: Build the binary
+        id: binary
         uses: ./.github/actions/build-binary
         with:
           target: ${{ matrix.target }}
@@ -51,6 +58,21 @@ jobs:
         uses: ./.github/actions/linux-packages
         with:
           target: ${{ matrix.target }}
+
+      - name: Build and smoke-test the runtime image
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ steps.binary.outputs.version }}
+        run: |
+          set -euo pipefail
+          context="$(mktemp -d)"
+          trap 'rm -rf -- "$context"' EXIT
+          install -D -m 0555 "target/$TARGET/release/gruezi" "$context/linux/$ARCH/gruezi"
+          docker build --platform "linux/$ARCH" --build-arg "TARGETARCH=$ARCH" \
+            --file .github/container/Dockerfile --tag gruezi:ci "$context"
+          bash .github/container/smoke-test.sh gruezi:ci "$VERSION" "$ARCH"
 
   # The crate must package and pass the publish checks. Nothing is published.
   crate:

@@ -86,6 +86,7 @@ pub(super) async fn first_release() -> Result<()> {
             "fixture-1.2.3-1.x86_64.rpm",
             "fixture-1.2.3-aarch64-unknown-linux-musl.tar.gz",
             "fixture-1.2.3-x86_64-unknown-linux-musl.tar.gz",
+            "fixture-1.2.3.crate",
             "fixture_1.2.3-1_amd64.deb",
             "fixture_1.2.3-1_arm64.deb",
         ]
@@ -176,7 +177,7 @@ pub(super) async fn existing_draft_is_replaced() -> Result<()> {
         ),
         1
     );
-    assert_eq!(world.published("1.2.3")?.len(), 7);
+    assert_eq!(world.published("1.2.3")?.len(), 8);
     Ok(())
 }
 

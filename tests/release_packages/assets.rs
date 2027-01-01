@@ -5,7 +5,7 @@
 //! parse fails. The real-package test builds both packages with the pinned
 //! packagers and reads them back with the distribution tools, so it checks what
 //! ships rather than what the manifest says. It needs `cargo-deb` 3.8.0 and
-//! `cargo-generate-rpm` 0.21.0 on `PATH`, and `target/release/gruezi`.
+//! `cargo-generate-rpm` 0.21.1 on `PATH`, and `target/release/gruezi`.
 
 use anyhow::{Result, bail, ensure};
 use std::{
@@ -168,8 +168,8 @@ fn check_pinned_tools(root: &Path) -> Result<()> {
         "cargo-deb must be the pinned 3.8.0"
     );
     ensure!(
-        run("cargo-generate-rpm", &["--version"], root)?.trim() == "cargo-generate-rpm 0.21.0",
-        "cargo-generate-rpm must be the pinned 0.21.0"
+        run("cargo-generate-rpm", &["--version"], root)?.trim() == "cargo-generate-rpm 0.21.1",
+        "cargo-generate-rpm must be the pinned 0.21.1"
     );
     Ok(())
 }

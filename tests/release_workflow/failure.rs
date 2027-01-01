@@ -69,11 +69,6 @@ async fn guard_dispatch_inputs() -> Result<()> {
     runner.expected_sha = "abc".to_owned();
     refused(&mut runner, &world, "check").await?;
 
-    let world = World::new()?;
-    let mut runner = Runner::new(&world)?;
-    runner.dispatch_id = "marker;touch-x".to_owned();
-    refused(&mut runner, &world, "check").await?;
-
     // develop moved on between resolving the commit and dispatching the run:
     // the run is on the new tip, expected_sha names the old commit.
     let world = World::new()?;
@@ -222,7 +217,7 @@ async fn guard_trusted_ci() -> Result<()> {
     refused(&mut Runner::new(&world)?, &world, "ci").await?;
 
     let world = World::new()?;
-    world.gh_fail("get-actions_runs_10_jobs", "")?;
+    world.gh_fail("get-actions_runs_10_attempts_1_jobs", "")?;
     refused(&mut Runner::new(&world)?, &world, "ci").await?;
 
     Ok(())

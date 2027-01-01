@@ -42,7 +42,7 @@ async fn release_failure_workflow_contract() -> Result<()> {
     assert_shell_syntax(&workflow).await
 }
 
-/// Dispatch only, with both inputs required and a run name that names them.
+/// Dispatch only, with a required SHA named in the run.
 fn assert_dispatch_contract(workflow: &Workflow) -> Result<()> {
     assert_eq!(workflow.name, "Release");
     assert_eq!(
@@ -53,24 +53,20 @@ fn assert_dispatch_contract(workflow: &Workflow) -> Result<()> {
         .triggers
         .get("workflow_dispatch")
         .ok_or_else(|| anyhow::anyhow!("no workflow_dispatch trigger"))?;
-    for name in ["expected_sha", "dispatch_id"] {
-        let input = dispatch
+    assert_eq!(dispatch.inputs.len(), 1);
+    assert!(
+        dispatch
             .inputs
-            .get(name)
-            .ok_or_else(|| anyhow::anyhow!("no {name} input"))?;
-        assert!(input.required, "{name} is optional");
-    }
-    assert_eq!(dispatch.inputs.len(), 2);
+            .get("expected_sha")
+            .is_some_and(|sha| sha.required)
+    );
     let file = fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(super::world::WORKFLOW),
     )?;
-    for marker in ["${{ inputs.expected_sha }}", "${{ inputs.dispatch_id }}"] {
-        let line = file.lines().find(|line| line.starts_with("run-name:"));
-        assert!(
-            line.is_some_and(|line| line.contains(marker)),
-            "run-name does not name {marker}"
-        );
-    }
+    assert!(
+        file.lines()
+            .any(|line| line == "run-name: Release ${{ inputs.expected_sha }}")
+    );
     // Serialized releases, and no pending dispatch is cancelled.
     let concurrency = workflow
         .concurrency
@@ -90,7 +86,7 @@ fn assert_dispatch_contract(workflow: &Workflow) -> Result<()> {
 /// prerequisite, and every job runs on a public Linux runner.
 fn assert_publication_graph(workflow: &Workflow) -> Result<()> {
     let jobs = &workflow.jobs;
-    for name in ["github", "publish"] {
+    for name in ["github", "publish", "image"] {
         let publishing = job_named(jobs, name)?;
         for need in ["guard", "build", "crate"] {
             let reachable = publishing.needs.contains(&need.to_owned())
@@ -130,7 +126,7 @@ fn assert_publication_graph(workflow: &Workflow) -> Result<()> {
 /// its registry token.
 fn assert_publisher_identity(workflow: &Workflow) -> Result<()> {
     let jobs = &workflow.jobs;
-    for name in ["guard", "build", "crate", "github", "publish"] {
+    for name in ["guard", "build", "crate", "github", "publish", "image"] {
         assert!(
             job_named(jobs, name)?.environment.is_none(),
             "{name} is bound to an environment"

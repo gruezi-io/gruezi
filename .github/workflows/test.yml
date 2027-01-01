@@ -69,13 +69,16 @@ jobs:
       - name: Install release test prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends just zsh jq rpm rpm2cpio cpio
+          sudo apt-get install --yes --no-install-recommends just zsh jq rpm rpm2cpio cpio ansible-core
 
       - name: Prepare real-package tests
         run: |
-          cargo install cargo-generate-rpm --version 0.21.0 --locked
+          cargo install cargo-generate-rpm --version 0.21.1 --locked
           cargo install cargo-deb --version 3.8.0 --locked
           just test-prerequisites
 
       - name: test
         run: cargo test --locked
+
+      - name: Test release recovery
+        run: bash scripts/test-release-develop.sh

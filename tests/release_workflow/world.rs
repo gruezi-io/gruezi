@@ -41,7 +41,7 @@ impl CiRun {
 
     fn json(&self) -> String {
         format!(
-            r#"{{"id":{},"name":"Test & Build","head_sha":"{}","event":"{}","head_branch":"{}","repository":{},"path":"{}","status":"{}"}}"#,
+            r#"{{"id":{},"name":"Test & Build","head_sha":"{}","event":"{}","head_branch":"{}","repository":{},"path":"{}","status":"{}","run_attempt":1,"html_url":"https://github.com/example/fixture/actions"}}"#,
             self.id,
             self.head_sha,
             self.event,
@@ -136,7 +136,7 @@ impl World {
             let jobs = jobs.get(index).map_or("[]", String::as_str);
             let count = jobs.matches("\"name\"").count();
             self.route(
-                &format!("actions_runs_{}_jobs", run.id),
+                &format!("actions_runs_{}_attempts_1_jobs", run.id),
                 &format!(r#"{{"total_count":{count},"jobs":{jobs}}}"#),
             )?;
         }
@@ -196,8 +196,8 @@ impl World {
         let releases = releases.trim_end().trim_end_matches(']');
         let sep = if releases == "[" { "" } else { "," };
         let entry = format!(
-            r#"{{"id":{},"tag_name":"{}","draft":{},"target_commitish":"{}","assets":[{names}]}}"#,
-            release.id, release.tag, release.draft, release.target
+            r#"{{"id":{},"tag_name":"{}","draft":{},"target_commitish":"{}","body":"<!-- Release run 4242 at {} -->","assets":[{names}]}}"#,
+            release.id, release.tag, release.draft, release.target, release.target
         );
         self.write(
             "gh-state/releases.json",

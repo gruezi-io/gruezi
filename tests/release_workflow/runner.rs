@@ -37,7 +37,6 @@ pub struct Runner<'a> {
     pub sha: String,
     pub expected_sha: String,
     pub ref_name: String,
-    pub dispatch_id: String,
     pub stop_after: Option<(String, String)>,
     pub skip_jobs: Vec<String>,
     /// `(action name, target)` pairs whose `uses:` step must fail (empty target
@@ -56,7 +55,6 @@ impl<'a> Runner<'a> {
             expected_sha: sha.clone(),
             sha,
             ref_name: "refs/heads/develop".to_owned(),
-            dispatch_id: "dispatch-test".to_owned(),
             stop_after: None,
             skip_jobs: Vec::new(),
             failed_uses: Vec::new(),
@@ -207,7 +205,6 @@ impl<'a> Runner<'a> {
             ("github.run_id", "4242".to_owned()),
             ("runner.temp", temp.to_owned()),
             ("inputs.expected_sha", self.expected_sha.clone()),
-            ("inputs.dispatch_id", self.dispatch_id.clone()),
         ] {
             values.insert(key.to_owned(), value);
         }
@@ -230,6 +227,7 @@ impl<'a> Runner<'a> {
                 self.ref_name.rsplit('/').next().unwrap_or_default(),
             ),
             ("GITHUB_EVENT_NAME", "workflow_dispatch"),
+            ("GITHUB_RUN_ID", "4242"),
             ("GITHUB_TOKEN", "github-token"),
             ("GH_TOKEN", "github-token"),
             ("RUNNER_TEMP", temp),

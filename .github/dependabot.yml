@@ -22,3 +22,12 @@ updates:
         patterns:
           - "*"
     open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-patch"]
+
+  - package-ecosystem: "docker"
+    directory: "/.github/container"
+    target-branch: "sandbox"
+    schedule:
+      interval: "weekly"

@@ -1,202 +1,248 @@
-# Releasing Gruezi
+# Releasing
 
-This runbook is for maintainers publishing a Gruezi version. It describes the
-selected release contract. The documented flow and recovery cases are covered
-by the release process fixture tests.
+Prepare the version on `sandbox`, promote the same commit to `develop`, and
+choose when to publish with `just release`. GitHub creates the version tag when
+the verified draft is published.
 
-## Release contract
+## Prepare and publish
 
-The version is prepared on `develop`, then one exact `develop` commit is
-published. `just release` never changes the version, creates a commit, pushes
-`develop`, or synchronizes another branch.
+Install the [test prerequisites](CONTRIBUTING.md#development-setup),
+Git, Cargo Edit (`cargo set-version`), and the GitHub CLI.
+Authenticate `gh` for the release repository and configure a Git signing key
+that GitHub recognizes. The `origin` fetch and push URLs must identify that same
+GitHub.com repository.
 
-The release workflow:
+1. Commit your changes on `sandbox`, including release notes under
+   `## Unreleased` in `CHANGELOG.md`. From the clean branch, choose a bump
+   and push the signed candidate when it succeeds.
 
-1. Checks out the full SHA supplied by `just release`.
-2. Requires `develop`, that exact SHA, a canonical `X.Y.Z` version, an
-   untagged and numerically newer version, `main` ancestry, and the successful
-   `CI OK` job from this repository's `build.yml` push run.
-3. Resolves one exact Rust version and reuses it for every release job.
-4. Builds and checks native Linux musl packages for x86_64 and aarch64.
-5. Packages the crate and runs `cargo publish --dry-run --locked`.
-6. Attests the release files and crate, creates the GitHub release, and
-   verifies its tag, names, and downloaded bytes.
-7. Verifies or publishes the same crate checksum on crates.io.
+   ```sh
+   git switch sandbox
+   # Substitute bump-minor or bump-major for a minor or major release.
+   just bump && candidate=$(git rev-parse HEAD) && git push origin "$candidate:refs/heads/sandbox"
+   ```
 
-GitHub creates an unsigned release tag. Publication happens before the local
-recipe advances `main` to the same SHA. This is not an atomic branch and tag
-promotion. Existing signed commits and remote branch and tag protections remain
-in force. The release workflow remains
-`.github/workflows/release.yml` in `gruezi-io/gruezi`; crates.io uses its
-existing Trusted Publishing OIDC action, `id-token: write`, and no stored
-registry secret or environment binding.
+   The bump runs `just test`, then prepares the new version in a temporary
+   Git worktree. It checks the version against the latest stable tag, runs
+   `cargo update`, and changes `## Unreleased` to `## [X.Y.Z] - YYYY-MM-DD`
+   using the UTC date. When there are no pending notes, it adds a dependency
+   update entry. After a second `just test` passes, the recipe creates a signed
+   local commit containing `Cargo.toml`, `Cargo.lock`, and `CHANGELOG.md` and
+   fast-forwards `sandbox` to it. A failed candidate leaves your checkout intact.
 
-## Prerequisites
+2. Wait for Test & Build's **CI OK** on that `sandbox` SHA. CI builds and
+   smoke-tests the runtime image on both Linux architectures. Fast-forward
+   `develop` to the same SHA.
 
-Use a clean checkout on `develop`. Install and authenticate:
+   ```sh
+   git push origin "$candidate:refs/heads/develop"
+   ```
 
-* Rust and Cargo, including the repository's `cargo set-version` command.
-* `just`, `git`, `gh`, `jq`, and `sha256sum`.
-* A Git signing key configured for signed commits.
-* `gh auth status` showing access to `gruezi-io/gruezi` and workflow dispatch.
+   Use the same full SHA if you resume in another shell. The regular push
+   rejects a non-fast-forward update. A rebase or squash creates a new SHA
+   that needs its own CI.
 
-Do not change branch protection, tag protection, OIDC settings, or registry
-settings as part of a release. Do not run these commands against the production
-repository as a test.
+3. Wait for **CI OK** on the `develop` push. When you are ready to publish, run
+   `just release`. It captures the remote `develop` SHA, checks the gate, and
+   checks for a Release run for that SHA. It reuses a successful run,
+   follows an active run, or retries the original run once. It dispatches
+   a new run when there is no applicable run, draft, or version tag.
+   Optional coverage can finish independently. After Release succeeds,
+   the recipe checks the gate again and fast-forwards `main` to that SHA.
 
-## Normal flow
+![Release overview from a signed sandbox candidate to the tested SHA on main](.github/diagrams/releasing/overview.svg)
 
-Work normally, review the result, and push the work to `develop`. The version
-bump is an explicit final change on `develop`:
+[D2 source](.github/diagrams/releasing/overview.d2)
 
-```sh
-just bump
-just bump-minor
-just bump-major
+<details>
+<summary>Mermaid version</summary>
+
+```mermaid
+flowchart TD
+    S["Prepare the candidate on sandbox<br/>Test, bump, date the changelog, and test again<br/>Push the signed commit and wait for CI OK"]
+    D["Qualify the same SHA on develop<br/>Fast-forward develop and wait for CI OK"]
+    R["Publish with just release<br/>Build and verify the draft<br/>Publish the release, creating the tag at that SHA<br/>Publish or verify the crate and image"]
+    M["Promote the released SHA to main<br/>Recheck develop CI and fast-forward main"]
+    S --> D --> R --> M
 ```
 
-Each command requires `develop`, a clean worktree, a usable signer, and a
-nondivergent `origin/develop`. It refreshes dependencies with `cargo update`,
-runs `just test`, signs a commit containing only `Cargo.toml` and `Cargo.lock`,
-and pushes that commit to `develop`. Cargo writes the version and lockfile.
+</details>
 
-The three commands mean patch, minor, and major release respectively. A bump
-failure before the commit restores only the version files changed by that
-invocation. A signed commit remains local if its push is rejected. Fix the
-cause and retry the printed push command. Never run another bump to recover a
-rejected push.
+### What `just release` does
 
-After the pushed commit has its ordinary `build.yml` run and `CI OK`, run:
+The [Release workflow](.github/workflows/release.yml) builds the archives, Linux
+packages, and crate using one resolved Rust version. The release contains x86-64
+and AArch64 Linux musl archives, DEB and RPM packages for both architectures,
+the source crate, and `SHA256SUMS`. It checks the file set,
+writes `SHA256SUMS`, and attests the build. It takes the release notes from
+the matching version in `CHANGELOG.md` and stops if the notes are missing.
+Before publishing the draft it
+checks the uploaded asset digests, the latest stable tag, and the crates.io
+checksum if the version already exists there. It verifies the public tag and
+downloaded files, then publishes or verifies the crate on crates.io and the
+multi-architecture image on GHCR. The image uses the static binaries from the
+release archives and includes `ip` and `arping` for Linux VIP operations. IPv6
+VIP announcements require a configured `ndsend` command. The workflow verifies both variants and attests the image
+index before assigning the version tag. An existing version tag is verified
+against the release binaries on retry.
 
-```sh
-just release
+![Release sequence showing the SHA-pinned dispatch, artifact publication, and final push to main](.github/diagrams/releasing/sequence.svg)
+
+[D2 source](.github/diagrams/releasing/sequence.d2)
+
+<details>
+<summary>Mermaid version</summary>
+
+```mermaid
+sequenceDiagram
+    actor O as Operator
+    participant R as just release
+    participant C as develop CI
+    participant W as Release workflow
+    participant M as main
+
+    O->>R: Run when ready to publish
+    R->>R: Capture remote develop SHA
+    R->>C: Require CI OK for that SHA
+    C-->>R: CI OK passed
+    R->>W: Dispatch with expected SHA, or find its run
+    W-->>R: Return run ID
+    R->>W: Follow the returned run ID
+    W->>W: Guard, build, and verify draft
+    W->>W: Publish release and tag
+    W->>W: Verify assets and publish or verify crate and image
+    W-->>R: Release succeeded
+    R->>C: Require CI OK again
+    C-->>R: CI OK passed
+    R->>M: Fast-forward to released SHA
 ```
 
-The recipe fetches `origin/develop` and `origin/main`, records the full selected
-SHA, creates a unique dispatch marker, dispatches `release.yml`, finds only that
-invocation, and watches it. It then pushes exactly that SHA to `main` after
-publication and the final checks pass.
-It does not promise that ordinary CI and release binaries are byte-identical.
-The release run resolves and reuses its own exact Rust compiler.
+</details>
 
-## Downloads and verification
+After the first stable tag, each new release must be the next patch, minor, or
+major version above the highest stable tag. For example, after `0.22.4` the
+allowed versions are `0.22.5`, `0.23.0`, and `1.0.0`. Releasing `0.22.6`
+requires `0.22.5` to be tagged first. Both the bump recipe and the workflow
+enforce this sequence.
 
-For version `V`, GitHub has exactly these seven files:
+## When something fails
 
-```text
-gruezi-V-x86_64-unknown-linux-musl.tar.gz
-gruezi-V-aarch64-unknown-linux-musl.tar.gz
-gruezi_V-1_amd64.deb
-gruezi_V-1_arm64.deb
-gruezi-V-1.x86_64.rpm
-gruezi-V-1.aarch64.rpm
-SHA256SUMS
+![Recovery paths for a CI refusal, a release job failure, or an interrupted push to main](.github/diagrams/releasing/recovery.svg)
+
+[D2 source](.github/diagrams/releasing/recovery.d2)
+
+<details>
+<summary>Mermaid version</summary>
+
+```mermaid
+flowchart TD
+    F{"Where did it stop?"}
+    F -->|CI or guard| C["Inspect CI or the guard<br/>for the candidate SHA"]
+    F -->|Release job| N{"Need a new commit?"}
+    F -->|Release succeeded| V["Run just release again<br/>It checks the Release run and develop CI"]
+    N -->|No| R["Fix the cause, then run just release again<br/>It retries failed jobs on the original run"]
+    N -->|Yes| T{"Version tagged?"}
+    T -->|Untagged| K["Fix on sandbox<br/>Keep the version if still eligible"]
+    T -->|Tagged| B["Fix on sandbox<br/>Bump as the last commit"]
+    K --> Q["Push the candidate and wait for sandbox CI OK<br/>Fast-forward develop to that SHA and push<br/>Wait for develop CI OK and run just release"]
+    B --> Q
+    V --> M["Fast-forward main<br/>to the released SHA"]
 ```
 
-The crate, `gruezi-V.crate`, is verified separately and is not a GitHub release
-asset. Download the GitHub files and verify them from the directory containing
-`SHA256SUMS`:
+</details>
+
+- **CI or guard refused the release.** Check the workflow link and the SHA.
+  Rerun failed CI jobs on the same push run for a transient failure. A source
+  fix goes through `sandbox` and a fresh CI run.
+- **The failure can be fixed on the same commit.** After a transient failure
+  or a publishing settings fix, run `just release` again. It tries the
+  original run once and waits for the new attempt. Before tagging, a
+  cancelled or timed-out run restarts with all jobs under the same run ID.
+  A tagged run retries only failed jobs. The same run can replace its own
+  incomplete draft before tagging or finish
+  verifying and publishing after tagging. For a published version, the
+  recipe uses the publishing run recorded in the release notes. If it
+  cannot match that run to the same commit, check the original run in GitHub.
+  GitHub limits retries to 30 days. If the original run can no longer be
+  retried, inspect any incomplete draft before qualifying a fresh candidate.
+- **The CLI exited or the push to `main` failed.** Run `just release` again.
+  It works on the current remote `develop`. When a Release run for that commit
+  already succeeded, it only checks `develop`'s **CI OK** and fast-forwards
+  `main`. When one is under way, it follows it. Since listing and dispatch
+  are separate requests, two overlapping calls can dispatch two runs before
+  GitHub lists the first. The workflow runs them in sequence, and the release
+  guard refuses a version an earlier run already tagged. To finish by hand,
+  verify that the run succeeded, that its SHA matches the published tag, and
+  that `develop`'s **CI OK** passed for that SHA. Then run
+  `git push origin <released-sha>:refs/heads/main`.
+- **CI fails after `main` advances.** The GitHub release, crates.io package,
+  and GHCR image remain available at the released version. Rerun failed jobs
+  for a transient failure. Ship any source fix in the next version.
+
+### Fix the source and release again
+
+1. Switch to `sandbox`, make the fix, run `just test`, and make a signed commit.
+2. Keep the existing bump if that version is still untagged and eligible. If
+   the version has a release tag, make the next bump the last commit on
+   `sandbox`. A newer tag or unresolved crates.io checksum conflict can also
+   require a different allowed version. Keep published tags in place.
+3. Push `sandbox` and wait for **CI OK**. Fast-forward `develop` to that exact
+   SHA and push it. Wait for `develop`'s own **CI OK**, then run `just release`
+   when ready to publish.
+
+If an earlier run left an incomplete draft for the same version, it belongs to
+that run. Before starting a new run, confirm the earlier run has stopped and
+remove its draft once you have verified that it is unpublished.
+
+## Verify a download
+
+Download the asset and `SHA256SUMS` from the release. Substitute the downloaded asset's path in the commands below.
 
 ```sh
+repo=gruezi-io/gruezi
+asset=path/to/downloaded-asset
 sha256sum --check --ignore-missing SHA256SUMS
-gh attestation verify <file> \
-  --repo gruezi-io/gruezi \
-  --signer-workflow gruezi-io/gruezi/.github/workflows/release.yml
+gh attestation verify "$asset" --repo "$repo" \
+  --signer-workflow "$repo/.github/workflows/release.yml"
 ```
 
-Run attestation verification for each downloaded payload. A checksum mismatch
-is a failure. Do not replace, delete, or move a public tag or public bytes.
-Provenance covers the six GitHub payloads and the separately verified crate.
-Release artifacts are retained for 90 days.
+The release notes record the source SHA and the resolved Rust version.
 
-## Recovery
-
-Record the release version, full SHA, workflow run ID, run URL, and dispatch
-marker as soon as `just release` prints them. Recovery always uses that same
-run and SHA.
-
-### Bump failed before a commit
-
-Read the command's error and inspect the owned files. The recipe restores only
-its own `Cargo.toml` and `Cargo.lock` edits. Preserve unrelated changes, fix
-the reported cause, and start a fresh bump only after the worktree is clean.
-Do not use a reset or restore command that could remove another person's work.
-
-### Signed bump commit exists but push failed
-
-Keep the signed local commit. Fix authentication, divergence, or protection and
-retry exactly:
+To verify a container image, use the pinned OCI reference from the Release
+run's summary.
 
 ```sh
-git push origin HEAD:refs/heads/develop
+repo=gruezi-io/gruezi
+image=ghcr.io/gruezi-io/gruezi
+gh attestation verify "oci://$image@sha256:<index-digest>" --repo "$repo" \
+  --signer-workflow "$repo/.github/workflows/release.yml"
 ```
 
-Do not bump again. The version commit is already the intended input.
+## First release with this workflow
 
-### Workflow fails before publication
+The dispatch workflow must be available on the default branch. To roll out this
+flow, fast-forward `main` to the green `develop` commit that introduces it
+before preparing the first release candidate.
 
-Use GitHub's **Re-run failed jobs** for the recorded run. Successful guard,
-build, package, and inventory outputs remain the run's inputs. A full workflow
-rerun after tagging is unsupported. If source changes are needed, make them on
-`develop`, bump to a new version, and start a new release.
+## Settings
 
-### GitHub is public but crates.io fails
-
-The GitHub tag, release assets, checksums, and provenance are permanent
-progress. Re-run the failed jobs of the same recorded workflow run. Do not
-retag, delete the release, replace assets, or dispatch a new release for the
-same version.
-
-### crates.io accepted the crate but final verification is delayed
-
-Keep the recorded run and SHA. Re-run the failed registry job. The workflow
-accepts an existing registry version only when its checksum matches the
-verified crate. A different checksum fails and is never overwritten.
-
-### The local watcher is interrupted
-
-Use the recorded run ID and URL to watch that same run. The recipe's recovery
-output has this exact form, with the recorded values substituted:
-
-```sh
-gh run watch <RUN_ID> --exit-status
-git push origin <FULL_SHA>:refs/heads/main
-```
-
-Run the push only after the same run succeeds, the trusted `CI OK` run for the
-same SHA succeeds, and `main` is still an ancestor. Do not run `just release`
-again. If the release workflow failed, rerun its failed jobs first and then
-watch the same run.
-
-### The final push to main is rejected
-
-Publication remains valid and the signed bump commit remains unchanged. Fix the
-fast-forward or protection issue, confirm the recorded SHA is still the
-intended tip, then retry:
-
-```sh
-git fetch origin develop main
-git push origin <FULL_SHA>:refs/heads/main
-```
-
-Never force-push or push a different SHA. If `main` advanced, stop and obtain
-the owner decision before changing its history.
-
-### An older run is used after a newer publication
-
-Stop. The guard and publication checks must reject stale version or tag state.
-Do not delete or move the newer tag, reuse its version, or replace public
-bytes. Prepare a higher version on `develop` and use a new run.
-
-## Removed paths and limits
-
-The old deploy, candidate, manifest, dry-run, republish, status, and branch
-protection commands are not release interfaces. There is no scratch release
-branch, automatic sandbox synchronization, main-based republish, signed
-release tag, atomic branch and tag promotion, or recovery service.
-
-Failed-job reruns reuse successful outputs from the retained run. Once the run
-or its artifacts are no longer recoverable, source fixes require a new version.
-Published tags, releases, crate versions, and bytes are permanent. Do not
-claim a release is complete until the recorded run, checksums, provenance, and
-final `main` push have each been verified.
+- **Branches.** Make `main` the default branch. Require `CI OK` from GitHub
+  Actions on `main`. Require signed commits and linear history on `main` and
+  `develop`, and disallow force pushes and deletions. Permit the operator to
+  fast-forward both branches directly. `develop` receives the candidate and
+  then runs CI.
+- **Tags and releases.** Protect stable version tags from updates and
+  deletion and permit the release workflow to create them. Enable GitHub
+  immutable releases where available.
+- **Actions.** Use read-only defaults and grant write permissions to the jobs
+  that need them. Environments used by the release must allow `develop`.
+  Check your GitHub plan's support for branch protection and attestations
+  when adopting the template in a private repository.
+- **crates.io.** Configure Trusted Publishing for this repository and
+  `release.yml` on the existing crate. Keep that workflow filename stable.
+  For a new crate, follow the registry's [first-publish instructions](https://crates.io/docs/trusted-publishing)
+  before configuring the trusted publisher.
+- **GHCR.** The image job publishes with the repository's `GITHUB_TOKEN`.
+  Review the package's visibility after its first release. New packages are
+  private by default. Set visibility for your consumers or grant the cluster
+  pull access. See [Container registry permissions](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).

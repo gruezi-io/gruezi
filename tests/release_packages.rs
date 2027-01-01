@@ -107,7 +107,7 @@ async fn native_outputs() -> Result<()> {
         assert_eq!(fixture.calls("rpm2archive")?, ["-n -"], "{target}");
         let calls = fixture.calls("cargo")?;
         for expected in [
-            "install cargo-generate-rpm --version 0.21.0 --locked".to_owned(),
+            "install cargo-generate-rpm --version 0.21.1 --locked".to_owned(),
             "install cargo-deb --version 3.8.0 --locked".to_owned(),
             format!("build --release --locked --target {target}"),
             format!("generate-rpm --target {target}"),

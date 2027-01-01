@@ -106,6 +106,27 @@ async fn release_failure_existing_release() -> Result<()> {
 }
 
 #[tokio::test]
+async fn draft_preflight_prevents_publication() -> Result<()> {
+    for failure in ["draft digest", "registry checksum"] {
+        let world = World::new()?;
+        let mut runner = prepared(&world).await?;
+        if failure == "draft digest" {
+            world.inject("tamper-draft")?;
+        } else {
+            world.registry_set("fixture", "1.2.3", &"0".repeat(64))?;
+        }
+        assert_eq!(
+            runner.run("github").await?,
+            Outcome::Failed("preflight".to_owned())
+        );
+        assert_eq!(runner.run("publish").await?, Outcome::Skipped);
+        assert_eq!(super::count(&world.calls(), "gh release edit"), 0);
+        assert!(!world.state.join("gh-state/tagrefs/1.2.3").exists());
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn release_failure_api_outage() -> Result<()> {
     for (operation, step, tagged) in [
         ("get-releases", "existing", false),

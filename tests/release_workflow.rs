@@ -68,6 +68,9 @@ fn set_version(world: &World, version: &str) -> Result<()> {
     let manifest = world.fixture.work.join("Cargo.toml");
     let text = fs::read_to_string(&manifest)?.replace(VERSION, version);
     fs::write(&manifest, text)?;
+    let changelog = world.fixture.work.join("CHANGELOG.md");
+    let text = fs::read_to_string(&changelog)?.replace(VERSION, version);
+    fs::write(changelog, text)?;
     world.fixture.git(
         &world.fixture.work,
         &[

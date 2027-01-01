@@ -16,10 +16,11 @@ You need a working Rust toolchain and standard Cargo workflow.
 
 The test suite also builds and inspects real DEB and RPM packages. On Linux,
 provide `just`, `zsh`, `bash`, `jq`, `dpkg-deb`, `rpm`, `rpm2cpio`, and `cpio`,
-plus these exact packagers (also pinned in `mise.toml`):
+plus `ansible-playbook` from `ansible-core` for the MariaDB VM cleanup tests.
+Install the exact packager versions pinned in `mise.toml`.
 
 ```bash
-cargo install cargo-generate-rpm --version 0.21.0 --locked
+cargo install cargo-generate-rpm --version 0.21.1 --locked
 cargo install cargo-deb --version 3.8.0 --locked
 ```
 

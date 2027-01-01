@@ -23,7 +23,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        cargo install cargo-generate-rpm --version 0.21.0 --locked
+        cargo install cargo-generate-rpm --version 0.21.1 --locked
         cargo install cargo-deb --version 3.8.0 --locked
         # The check below unpacks the RPM.
         for tool in rpm rpm2archive tar; do

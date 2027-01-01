@@ -32,11 +32,13 @@ absent() {
 }
 
 api() {
-    local method=GET path="" jq="" rel body
+    local method=GET path="" jq="" slurp=0 rel body
     while [[ $# -gt 0 ]]; do
         case "$1" in
             -i|--include) include=1 ;;
             --paginate) ;;
+            --slurp) slurp=1 ;;
+            --hostname|-f|-F) shift ;;
             -X|--method) method="$2"; shift ;;
             --jq) jq="$2"; shift ;;
             -*) echo "unscripted gh api flag $1" >&2; exit 99 ;;
@@ -73,6 +75,7 @@ api() {
             [[ -f "$st/routes/${rel//\//_}" ]] || { echo "unscripted gh api route $rel" >&2; exit 99; }
             body="$(cat "$st/routes/${rel//\//_}")" ;;
     esac
+    if [[ "$slurp" == 1 ]]; then body="[$body]"; fi
     if [[ "$include" == 1 ]]; then printf 'HTTP/2.0 200 OK\r\n\r\n'; fi
     if [[ -n "$jq" ]]; then printf '%s' "$body" | jq -r "$jq"; else printf '%s\n' "$body"; fi
 }
@@ -80,10 +83,11 @@ api() {
 release() {
     local op="$1" tag="$2"
     shift 2
-    local files=() target="" draft=0 latest=0 dir="" id
+    local files=() target="" draft=0 latest=0 dir="" notes="" id
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --repo|--title|--notes-file) shift ;;
+            --repo|--title) shift ;;
+            --notes-file) notes="$2"; shift ;;
             --target) target="$2"; shift ;;
             --dir) dir="$2"; shift ;;
             --draft|--draft=true) draft=1 ;;
@@ -103,9 +107,15 @@ release() {
             mkdir -p "$st/assets/$id"
             cp -- "${files[@]}" "$st/assets/$id/"
             local assets
-            assets="$(for f in "${files[@]}"; do basename "$f"; done | jq -R '{name: .}' | jq -sc .)"
-            jq -c --argjson id "$id" --arg tag "$tag" --arg target "$target" --argjson assets "$assets" \
-                '. + [{id: $id, tag_name: $tag, draft: true, target_commitish: $target, assets: $assets}]' \
+            assets="$(
+                for f in "${files[@]}"; do
+                    digest="$(sha256sum "$f" | cut -d ' ' -f 1)"
+                    if [[ -f "$ctl/tamper-draft" && "${f##*/}" == SHA256SUMS ]]; then digest=wrong; fi
+                    jq -nc --arg name "${f##*/}" --arg digest "sha256:$digest" '{name:$name, digest:$digest, state:"uploaded"}'
+                done | jq -sc .
+            )"
+            jq -c --argjson id "$id" --arg tag "$tag" --arg target "$target" --rawfile notes "$notes" --argjson assets "$assets" \
+                '. + [{id: $id, tag_name: $tag, draft: true, target_commitish: $target, body: $notes, assets: $assets}]' \
                 "$st/releases.json" > "$st/releases.new"
             mv "$st/releases.new" "$st/releases.json" ;;
         edit)
@@ -151,10 +161,10 @@ printf 'curl %s\n' "$*" >> "$ctl/order.log"
 out="" fmt=""
 while [[ $# -gt 1 ]]; do
     case "$1" in
-        -A) shift ;;
-        -o) out="$2"; shift ;;
-        -w) fmt="$2"; shift ;;
-        -s|-S|-sS) ;;
+        -A|--user-agent|--max-time) shift ;;
+        -o|--output) out="$2"; shift ;;
+        -w|--write-out) fmt="$2"; shift ;;
+        -s|-S|-sS|--silent|--show-error) ;;
         *) echo "unscripted curl flag $1" >&2; exit 99 ;;
     esac
     shift
